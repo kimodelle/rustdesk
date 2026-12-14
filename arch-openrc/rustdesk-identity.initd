@@ -1,9 +1,13 @@
 #!/sbin/openrc-run
-# Re-apply the pinned RustDesk identity (ID and permanent password) before the
-# display manager starts, so every scope keeps the same ID and password after a
-# reboot.  The canonical file set lives in /etc/rustdesk/identity and is written
-# by rustdesk-pin-id.
-description="Pin the RustDesk identity before the display manager starts"
+# Re-apply the pinned RustDesk identity (ID and permanent password) to the root
+# service and the greeter before the display manager starts, so both keep the
+# same ID and password after a reboot.  The canonical file set lives in
+# /etc/rustdesk/identity and is written by rustdesk-pin-id.
+#
+# This guard never writes the desktop user's own config.  RustDesk keeps
+# settings there that the user changes in the GUI (trusted devices, approval
+# mode).  Copying the canonical file over it at boot would undo them.
+description="Pin the RustDesk identity of root and the greeter before the display manager starts"
 
 depend() {
 	before display-manager
@@ -27,17 +31,8 @@ start() {
 		install -o sddm -g sddm -m 600 "$canon/RustDesk2.toml" "$greet_home/.config/rustdesk/RustDesk2.toml"
 	fi
 
-	# RD_USER comes from /etc/conf.d/rustdesk-identity (written by rustdesk-pin-id).
-	if [ -n "${RD_USER:-}" ] && id -u "$RD_USER" >/dev/null 2>&1; then
-		local home grp
-		home=$(getent passwd "$RD_USER" | cut -d: -f6)
-		grp=$(id -gn "$RD_USER")
-		install -d -o "$RD_USER" -g "$grp" -m 700 "$home/.config/rustdesk"
-		install -o "$RD_USER" -g "$grp" -m 600 "$canon/RustDesk.toml" "$home/.config/rustdesk/RustDesk.toml"
-		if [ -f "$canon/RustDesk2.toml" ]; then
-			install -o "$RD_USER" -g "$grp" -m 600 "$canon/RustDesk2.toml" "$home/.config/rustdesk/RustDesk2.toml"
-		fi
-	fi
+	# The desktop user config is not touched here on purpose: it holds the
+	# settings the user changes in the GUI (trusted devices, approval mode).
 
-	einfo "rustdesk-identity: pinned ID and password config to root, sddm${RD_USER:+ and $RD_USER}"
+	info "rustdesk-identity: pinned ID and password config to root and sddm"
 }
