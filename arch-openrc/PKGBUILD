@@ -1,17 +1,15 @@
 # Maintainer: local build (not an AUR package)
 # Repackages the official upstream Debian payload of RustDesk's DRM/KMS
-# unattended Wayland build for Arch/Artix + OpenRC, and adds the system changes
-# that keep one device ID and one permanent password across reboots:
-#   - /usr/bin/rustdesk-pin-id        pin one identity into every scope
-#   - /etc/init.d/rustdesk-identity   boot guard, before display-manager;
-#                                     copies RustDesk.toml only, never
-#                                     RustDesk2.toml (the GUI settings)
-#   - post_install                    enables autostart (openrc default)
+# unattended Wayland build for Arch/Artix + OpenRC, and adds one system change:
+#   - post_install   enables autostart (OpenRC runlevel: default)
+# It ships no identity file and no boot hook, so nothing rewrites the device ID
+# or the permanent password at boot.  This is the same layout as the MacPro
+# workstation, which runs 1.5.3-1.
 
 pkgname=rustdesk-unattended-wayland
 pkgver=1.5.3
-pkgrel=6
-pkgdesc="RustDesk remote desktop: unattended Wayland (DRM/KMS, no consent prompt), autostart, pinned ID and password"
+pkgrel=7
+pkgdesc="RustDesk remote desktop: unattended Wayland (DRM/KMS, no consent prompt), autostart"
 arch=('x86_64')
 url="https://github.com/rustdesk/rustdesk"
 license=('AGPL-3.0-only')
@@ -44,13 +42,9 @@ install=rustdesk-unattended-wayland.install
 options=('!strip' '!debug')
 source=(
   "rustdesk-unattended-wayland-${pkgver}-x86_64.deb"
-  'rustdesk-pin-id'
-  'rustdesk-identity.initd'
 )
 sha256sums=(
   '708f390c46c357b72255ed6a1560da644c8381c51dd9b108cbf2a3ceca733e0d'
-  'e00d790a51a69f130c1f6b431a96a416d4b2d9edb925d448ee8afd7ecda85c9e'
-  'ab53ddc8d2832a4525b969bf0d976fe634da9f3c9b52814ec08be9aa9afdce55'
 )
 
 package() {
@@ -67,10 +61,7 @@ package() {
   # rustdesk-openrc owns /etc/init.d/rustdesk; never ship one here.
   rm -rf "$pkgdir/etc"
 
-  # System changes on top of the upstream payload.
-  # Canonical identity lives here; rustdesk-pin-id fills it, so the package
-  # itself ships no key pair and no password hash.
-  install -dm700 "$pkgdir/etc/rustdesk/identity"
-  install -Dm755 "$srcdir/rustdesk-pin-id" "$pkgdir/usr/bin/rustdesk-pin-id"
-  install -Dm755 "$srcdir/rustdesk-identity.initd" "$pkgdir/etc/init.d/rustdesk-identity"
+  # No system files on top of the upstream payload.  RustDesk keeps the ID and
+  # the permanent password in each scope itself, as on the MacPro workstation,
+  # and no boot hook rewrites them.
 }

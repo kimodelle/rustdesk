@@ -5,8 +5,6 @@ _rd_enable() {
     command -v rc-update >/dev/null 2>&1 || return 0
     # Autostart: root service at boot = unattended, no login needed.
     rc-update add rustdesk default >/dev/null 2>&1 || true
-    # Boot guard: re-apply the pinned ID and password before sddm starts.
-    rc-update add rustdesk-identity boot >/dev/null 2>&1 || true
 }
 
 _rd_note() {
@@ -14,30 +12,46 @@ _rd_note() {
 ==> RustDesk starts at boot (OpenRC runlevel: default) and captures the
     Wayland screen through DRM/KMS, with no consent dialog per connection.
 
-    To keep the same device ID and permanent password after every reboot,
-    run this once as root (it also starts the boot guard):
+    This package does not touch your RustDesk identity. Each scope (root
+    service, greeter, desktop user) keeps its own RustDesk.toml, and nothing
+    rewrites it at boot. This is the same setup as the MacPro workstation.
 
-      sudo rustdesk-pin-id
-
-    Set a new password in the RustDesk GUI, then run "sudo rustdesk-pin-id"
-    again, or the boot guard will restore the old password.
-
-    The boot guard copies only RustDesk.toml, which holds the ID and the
-    permanent password, to root, the greeter and each desktop user.
-    RustDesk2.toml holds your GUI settings (trusted devices, approval mode)
-    and is never touched at boot.
+    Set the permanent password once in the RustDesk GUI. It stays after a
+    reboot.
 EOF
 }
 
+# 1.5.3-2 to 1.5.3-6 shipped a boot guard and rustdesk-pin-id. The guard copied
+# an old RustDesk.toml over the service files at each boot, so the permanent
+# password changed at every reboot. Remove both. The old pinned files are kept
+# in /etc/rustdesk.backup-<date>.
+_rd_drop_guard() {
+    [ -e /etc/init.d/rustdesk-identity ] || [ -e /usr/bin/rustdesk-pin-id ] ||
+        [ -d /etc/rustdesk ] || return 0
+    if command -v rc-update >/dev/null 2>&1; then
+        rc-service rustdesk-identity stop >/dev/null 2>&1 || true
+        rc-update del rustdesk-identity boot >/dev/null 2>&1 || true
+    fi
+    rm -f /etc/runlevels/*/rustdesk-identity
+    rm -f /etc/init.d/rustdesk-identity /usr/bin/rustdesk-pin-id
+    rm -f /etc/conf.d/rustdesk-identity
+    if [ -d /etc/rustdesk ]; then
+        keep=/etc/rustdesk.backup-$(date +%Y%m%d-%H%M%S)
+        if mv /etc/rustdesk "$keep"; then
+            echo "==> Boot guard removed. Old pinned files saved in $keep"
+        fi
+    fi
+    return 0
+}
+
 post_install() {
+    _rd_drop_guard
     _rd_enable
     _rd_note
 }
 
 post_upgrade() {
-    # 1.5.3-2 wrote this file to list extra users.  The guard reads no config
-    # file now, so it is obsolete.
-    rm -f /etc/conf.d/rustdesk-identity
+    _rd_drop_guard
     _rd_enable
     _rd_note
 }
