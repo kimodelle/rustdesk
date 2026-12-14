@@ -10,13 +10,15 @@ and one permanent password across reboots.
   screen directly. It does not use the xdg-desktop-portal dialog.
 - **Autostart.** The root service `rustdesk` runs at boot from the OpenRC
   `default` runlevel. No login is needed.
-- **Same ID and password after every reboot.** One canonical config set lives
-  in `/etc/rustdesk/identity`. `rustdesk-pin-id` copies it to root, the greeter
-  and the desktop user. The `rustdesk-identity` boot guard re-applies it to root
-  and the greeter before the display manager starts.
-- **Your own settings stay.** The boot guard never writes the desktop user
-  config, so the settings you change in the GUI (trusted devices, approval
-  mode) survive a reboot.
+- **Same ID and password after every reboot.** One canonical identity lives in
+  `/etc/rustdesk/identity/RustDesk.toml`. `rustdesk-pin-id` copies it to root,
+  the greeter and the desktop user. The `rustdesk-identity` boot guard re-applies
+  it to root, the greeter and each desktop user before the display manager
+  starts.
+- **Your own settings stay.** RustDesk keeps two files. `RustDesk.toml` holds the
+  ID, the password and the keys. `RustDesk2.toml` holds the GUI settings
+  (trusted devices, approval mode, unlock PIN). The boot guard copies only
+  `RustDesk.toml`, so your GUI settings survive a reboot.
 
 ## Build
 
@@ -32,7 +34,7 @@ in this folder.
 ## Install
 
 ```sh
-sudo pacman -U rustdesk-unattended-wayland-1.5.3-3-x86_64.pkg.tar.zst
+sudo pacman -U rustdesk-unattended-wayland-1.5.3-4-x86_64.pkg.tar.zst
 sudo rustdesk-pin-id
 ```
 
@@ -59,8 +61,10 @@ This copies the password hash and salt from an old `RustDesk.toml` inside a
 
 - The package does not ship any secret. The identity files are created on the
   host by `rustdesk-pin-id`, mode 600, owner root.
-- The boot guard reaches the desktop user only when you run
-  `rustdesk-pin-id` yourself. It does not write `~/.config/rustdesk` at boot.
+- The boot guard writes `RustDesk.toml` in each scope, and nothing else. It
+  never writes `RustDesk2.toml`, so the GUI settings stay as you set them.
+- Run `rustdesk-pin-id` again after you change the password in the GUI. It
+  makes the new identity the canonical one.
 - `rustdesk-openrc` owns `/etc/init.d/rustdesk`. This package owns
   `/etc/init.d/rustdesk-identity` and `/usr/bin/rustdesk-pin-id`.
 - The upstream binary is AGPL-3.0-only. This folder holds packaging only.

@@ -22,9 +22,10 @@ _rd_note() {
     Set a new password in the RustDesk GUI, then run "sudo rustdesk-pin-id"
     again, or the boot guard will restore the old password.
 
-    The boot guard writes only root and the greeter.  Your own
-    ~/.config/rustdesk stays as you set it in the GUI (trusted devices,
-    approval mode).
+    The boot guard copies only RustDesk.toml, which holds the ID and the
+    permanent password, to root, the greeter and each desktop user.
+    RustDesk2.toml holds your GUI settings (trusted devices, approval mode)
+    and is never touched at boot.
 EOF
 }
 
@@ -34,8 +35,8 @@ post_install() {
 }
 
 post_upgrade() {
-    # 1.5.3-2 wrote this file so the guard also pinned the desktop user.  The
-    # guard now pins root and the greeter only, so the file is obsolete.
+    # 1.5.3-2 wrote this file to list extra users.  The guard reads no config
+    # file now, so it is obsolete.
     rm -f /etc/conf.d/rustdesk-identity
     _rd_enable
     _rd_note

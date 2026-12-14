@@ -13,9 +13,10 @@
 # into every scope when you run this script, and re-apply it at boot
 # (rustdesk-identity) before the display manager starts.
 #
-# The boot guard pins only root and the greeter.  It never writes the desktop
-# user's config, because that file holds the settings you change in the GUI
-# (trusted devices, approval mode).
+# The boot guard copies only RustDesk.toml (ID, password, keys) to root, the
+# greeter and every desktop user.  It never writes RustDesk2.toml, because that
+# file holds the settings you change in the GUI (trusted devices, approval
+# mode, unlock PIN).
 #
 # Usage:
 #   sudo rustdesk-pin-id                      pin the identity from the user file
@@ -139,11 +140,18 @@ open(dst, "w").write(text)
 PY
 }
 
+# Copy the identity file only.  RustDesk2.toml holds the GUI settings, so it is
+# never copied into the desktop user's config.
 place() { # dir owner group
     install -d -o "$2" -g "$3" -m 700 "$1"
     install -o "$2" -g "$3" -m 600 "$CANON_DIR/RustDesk.toml" "$1/RustDesk.toml"
-    [ -f "$CANON_DIR/RustDesk2.toml" ] &&
-        install -o "$2" -g "$3" -m 600 "$CANON_DIR/RustDesk2.toml" "$1/RustDesk2.toml"
+}
+
+# Root and the greeter keep no GUI settings of their own, so they also get the
+# canonical RustDesk2.toml (rendezvous server and service options).
+place2() { # dir owner group
+    [ -f "$CANON_DIR/RustDesk2.toml" ] || return 0
+    install -o "$2" -g "$3" -m 600 "$CANON_DIR/RustDesk2.toml" "$1/RustDesk2.toml"
 }
 
 echo "== BEFORE =="
@@ -198,7 +206,9 @@ echo "== PIN =="
 install -o root -g root -m 600 "$STAGE/canon.toml" "$CANON_DIR/RustDesk.toml"
 install -o root -g root -m 600 "$STAGE/canon2.toml" "$CANON_DIR/RustDesk2.toml"
 place "$ROOT_DIR" root root
+place2 "$ROOT_DIR" root root
 place "$GREETER_DIR" "$GREETER_USER" "$GREETER_USER"
+place2 "$GREETER_DIR" "$GREETER_USER" "$GREETER_USER"
 place "$USER_DIR" "$USER_NAME" "$USER_GROUP"
 ls -l "$CANON_DIR" "$ROOT_DIR" "$GREETER_DIR" "$USER_DIR/RustDesk.toml"
 
@@ -206,8 +216,9 @@ echo
 echo "== BOOT GUARD =="
 if [ -x "$GUARD" ]; then
     rc-update add "$(basename "$GUARD")" boot 2>&1 | tail -2
-    echo "guard: $GUARD (runlevel boot), pins root and $GREETER_USER only"
-    echo "       your own $USER_DIR is left alone at boot"
+    echo "guard: $GUARD (runlevel boot), pins the ID and password of root,"
+    echo "       $GREETER_USER and every desktop user"
+    echo "       RustDesk2.toml (your GUI settings) is never touched at boot"
 else
     echo "warning: $GUARD is missing -- reinstall rustdesk-unattended-wayland" >&2
 fi

@@ -1,13 +1,15 @@
 #!/sbin/openrc-run
 # Re-apply the pinned RustDesk identity (ID and permanent password) to the root
-# service and the greeter before the display manager starts, so both keep the
-# same ID and password after a reboot.  The canonical file set lives in
-# /etc/rustdesk/identity and is written by rustdesk-pin-id.
+# service, the greeter and every desktop user before the display manager
+# starts, so all of them keep the same ID and password after a reboot.
+# The canonical file lives in /etc/rustdesk/identity and is written by
+# rustdesk-pin-id.
 #
-# This guard never writes the desktop user's own config.  RustDesk keeps
-# settings there that the user changes in the GUI (trusted devices, approval
-# mode).  Copying the canonical file over it at boot would undo them.
-description="Pin the RustDesk identity of root and the greeter before the display manager starts"
+# Only RustDesk.toml is copied.  It holds the ID, the permanent password and
+# the key pair.  RustDesk2.toml is never copied: it holds the settings you
+# change in the GUI (trusted devices, approval mode, unlock PIN), so a reboot
+# must not undo them.
+description="Pin the RustDesk identity (ID and password) before the display manager starts"
 
 depend() {
 	before display-manager
@@ -15,24 +17,25 @@ depend() {
 }
 
 start() {
-	local canon=/etc/rustdesk/identity
+	local canon=/etc/rustdesk/identity/RustDesk.toml
 	local greet_home=/var/lib/sddm
+	local home user group
 
-	[ -f "$canon/RustDesk.toml" ] || return 0
+	[ -f "$canon" ] || return 0
 
 	install -d -o root -g root -m 700 /root/.config/rustdesk
-	install -o root -g root -m 600 "$canon/RustDesk.toml" /root/.config/rustdesk/RustDesk.toml
+	install -o root -g root -m 600 "$canon" /root/.config/rustdesk/RustDesk.toml
 
 	install -d -o sddm -g sddm -m 700 "$greet_home/.config/rustdesk"
-	install -o sddm -g sddm -m 600 "$canon/RustDesk.toml" "$greet_home/.config/rustdesk/RustDesk.toml"
+	install -o sddm -g sddm -m 600 "$canon" "$greet_home/.config/rustdesk/RustDesk.toml"
 
-	if [ -f "$canon/RustDesk2.toml" ]; then
-		install -o root -g root -m 600 "$canon/RustDesk2.toml" /root/.config/rustdesk/RustDesk2.toml
-		install -o sddm -g sddm -m 600 "$canon/RustDesk2.toml" "$greet_home/.config/rustdesk/RustDesk2.toml"
-	fi
+	for home in /home/*; do
+		[ -d "$home/.config" ] || continue
+		user=$(stat -c %U "$home")
+		group=$(stat -c %G "$home")
+		install -d -o "$user" -g "$group" -m 700 "$home/.config/rustdesk"
+		install -o "$user" -g "$group" -m 600 "$canon" "$home/.config/rustdesk/RustDesk.toml"
+	done
 
-	# The desktop user config is not touched here on purpose: it holds the
-	# settings the user changes in the GUI (trusted devices, approval mode).
-
-	info "rustdesk-identity: pinned ID and password config to root and sddm"
+	info "rustdesk-identity: pinned ID and password to root, sddm and desktop users"
 }
