@@ -34,7 +34,7 @@ in this folder.
 ## Install
 
 ```sh
-sudo pacman -U rustdesk-unattended-wayland-1.5.3-4-x86_64.pkg.tar.zst
+sudo pacman -U rustdesk-unattended-wayland-1.5.3-5-x86_64.pkg.tar.zst
 sudo rustdesk-pin-id
 ```
 
@@ -47,6 +47,10 @@ restarts the service. After that, reboot to check the greeter scope.
 Set the new password in the RustDesk GUI, then run `sudo rustdesk-pin-id`
 again. If you do not, the boot guard restores the old password at the next
 boot.
+
+`rustdesk-pin-id` stops when the source file has no permanent password. Without
+one, RustDesk makes a new temporary password at each start, and that password
+changes at every reboot. The boot guard also prints a warning at boot.
 
 ## Restore an older password
 

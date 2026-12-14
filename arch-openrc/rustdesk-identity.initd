@@ -19,9 +19,16 @@ depend() {
 start() {
 	local canon=/etc/rustdesk/identity/RustDesk.toml
 	local greet_home=/var/lib/sddm
-	local home user group
+	local home user group pw
 
 	[ -f "$canon" ] || return 0
+
+	pw=$(sed -nE "s/^password = '(.*)'$/\1/p" "$canon" | head -1)
+	if [ -z "$pw" ]; then
+		ewarn "rustdesk-identity: no permanent password in $canon"
+		ewarn "rustdesk-identity: RustDesk makes a new one at each start. Set one"
+		ewarn "rustdesk-identity: in the GUI, then run: sudo rustdesk-pin-id"
+	fi
 
 	install -d -o root -g root -m 700 /root/.config/rustdesk
 	install -o root -g root -m 600 "$canon" /root/.config/rustdesk/RustDesk.toml
