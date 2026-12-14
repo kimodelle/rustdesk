@@ -35,7 +35,7 @@ post_upgrade() {
 }
 
 pre_remove() {
-    command -v rc-update >/dev/null 2>&1 || return 1
+    command -v rc-update >/dev/null 2>&1 || return 0
     rc-update del rustdesk-identity boot >/dev/null 2>&1 || true
     return 0
 }
