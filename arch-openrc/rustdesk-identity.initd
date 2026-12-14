@@ -1,0 +1,43 @@
+#!/sbin/openrc-run
+# Re-apply the pinned RustDesk identity (ID and permanent password) before the
+# display manager starts, so every scope keeps the same ID and password after a
+# reboot.  The canonical file set lives in /etc/rustdesk/identity and is written
+# by rustdesk-pin-id.
+description="Pin the RustDesk identity before the display manager starts"
+
+depend() {
+	before display-manager
+	need localmount
+}
+
+start() {
+	local canon=/etc/rustdesk/identity
+	local greet_home=/var/lib/sddm
+
+	[ -f "$canon/RustDesk.toml" ] || return 0
+
+	install -d -o root -g root -m 700 /root/.config/rustdesk
+	install -o root -g root -m 600 "$canon/RustDesk.toml" /root/.config/rustdesk/RustDesk.toml
+
+	install -d -o sddm -g sddm -m 700 "$greet_home/.config/rustdesk"
+	install -o sddm -g sddm -m 600 "$canon/RustDesk.toml" "$greet_home/.config/rustdesk/RustDesk.toml"
+
+	if [ -f "$canon/RustDesk2.toml" ]; then
+		install -o root -g root -m 600 "$canon/RustDesk2.toml" /root/.config/rustdesk/RustDesk2.toml
+		install -o sddm -g sddm -m 600 "$canon/RustDesk2.toml" "$greet_home/.config/rustdesk/RustDesk2.toml"
+	fi
+
+	# RD_USER comes from /etc/conf.d/rustdesk-identity (written by rustdesk-pin-id).
+	if [ -n "${RD_USER:-}" ] && id -u "$RD_USER" >/dev/null 2>&1; then
+		local home grp
+		home=$(getent passwd "$RD_USER" | cut -d: -f6)
+		grp=$(id -gn "$RD_USER")
+		install -d -o "$RD_USER" -g "$grp" -m 700 "$home/.config/rustdesk"
+		install -o "$RD_USER" -g "$grp" -m 600 "$canon/RustDesk.toml" "$home/.config/rustdesk/RustDesk.toml"
+		if [ -f "$canon/RustDesk2.toml" ]; then
+			install -o "$RD_USER" -g "$grp" -m 600 "$canon/RustDesk2.toml" "$home/.config/rustdesk/RustDesk2.toml"
+		fi
+	fi
+
+	einfo "rustdesk-identity: pinned ID and password config to root, sddm${RD_USER:+ and $RD_USER}"
+}

@@ -1,0 +1,41 @@
+# pacman hooks for rustdesk-unattended-wayland.
+# OpenRC only: this package targets Arch/Artix with rustdesk-openrc.
+
+_rd_enable() {
+    command -v rc-update >/dev/null 2>&1 || return 0
+    # Autostart: root service at boot = unattended, no login needed.
+    rc-update add rustdesk default >/dev/null 2>&1 || true
+    # Boot guard: re-apply the pinned ID and password before sddm starts.
+    rc-update add rustdesk-identity boot >/dev/null 2>&1 || true
+}
+
+_rd_note() {
+    cat <<'EOF'
+==> RustDesk starts at boot (OpenRC runlevel: default) and captures the
+    Wayland screen through DRM/KMS, with no consent dialog per connection.
+
+    To keep the same device ID and permanent password after every reboot,
+    run this once as root (it also starts the boot guard):
+
+      sudo rustdesk-pin-id
+
+    Set a new password in the RustDesk GUI, then run "sudo rustdesk-pin-id"
+    again, or the boot guard will restore the old password.
+EOF
+}
+
+post_install() {
+    _rd_enable
+    _rd_note
+}
+
+post_upgrade() {
+    _rd_enable
+    _rd_note
+}
+
+pre_remove() {
+    command -v rc-update >/dev/null 2>&1 || return 1
+    rc-update del rustdesk-identity boot >/dev/null 2>&1 || true
+    return 0
+}
