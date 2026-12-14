@@ -1,0 +1,242 @@
+#!/bin/bash
+# rustdesk-pin-id - pin one RustDesk identity (ID and permanent password)
+# across the root service, the greeter and the desktop user, and keep it
+# across reboots with the rustdesk-identity boot guard.
+#
+# Why: every RustDesk process on this host (root service, greeter, user
+# session) keeps RustDesk.toml in its own HOME, and the user session syncs the
+# whole config with root both ways.  If any scope loses or re-keys its blob,
+# that scope makes a new ID and a new permanent password, and the change then
+# spreads to the other scopes.
+#
+# Fix: keep exactly one authoritative file in /etc/rustdesk/identity, copy it
+# into every scope, and re-apply it at boot (rustdesk-identity) before the
+# display manager starts.
+#
+# Usage:
+#   sudo rustdesk-pin-id                      pin the identity from the user file
+#   sudo rustdesk-pin-id --user NAME          pin for another desktop user
+#   sudo rustdesk-pin-id --restore-password ARCHIVE
+#                                             also take the password hash and
+#                                             salt from an old RustDesk.toml
+#                                             inside a .tar.zst backup
+#   sudo rustdesk-pin-id --help
+#
+# Changing the password later: set it in the RustDesk GUI, then run
+#   sudo rustdesk-pin-id
+# so the new blob becomes the canonical one; otherwise the boot guard puts the
+# old password back.
+set -u
+
+RD=${RD:-/usr/share/rustdesk/rustdesk}
+CANON_DIR=${CANON_DIR:-/etc/rustdesk/identity}
+GUARD=${GUARD:-/etc/init.d/rustdesk-identity}
+CONF=${CONF:-/etc/conf.d/rustdesk-identity}
+GREETER_USER=${GREETER_USER:-sddm}
+USER_NAME=${SUDO_USER:-$(id -un)}
+ARCHIVE=
+
+TS=$(date +%Y%m%d-%H%M%S)
+STAGE=$(mktemp -d /tmp/rustdesk-pin.XXXXXX)
+trap 'rm -rf "$STAGE"' EXIT
+
+usage() {
+    cat <<'EOF'
+Pin one RustDesk identity (ID and permanent password) across the root service,
+the greeter and the desktop user on this host.
+
+  sudo rustdesk-pin-id                      pin the identity from the user file
+  sudo rustdesk-pin-id --user NAME          pin for another desktop user
+  sudo rustdesk-pin-id --restore-password ARCHIVE
+                                            also restore the password hash and
+                                            salt from an old RustDesk.toml in a
+                                            .tar.zst backup
+  sudo rustdesk-pin-id --help
+
+Changing the password later: set it in the RustDesk GUI, then run
+  sudo rustdesk-pin-id
+so the new blob becomes the canonical one; otherwise the boot guard
+(rustdesk-identity) puts the old password back at the next boot.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case $1 in
+        --user)             USER_NAME=${2:?--user needs a name}; shift 2 ;;
+        --user=*)           USER_NAME=${1#*=}; shift ;;
+        --greeter)          GREETER_USER=${2:?--greeter needs a name}; shift 2 ;;
+        --greeter=*)        GREETER_USER=${1#*=}; shift ;;
+        --restore-password) ARCHIVE=${2:?--restore-password needs an archive}; shift 2 ;;
+        --restore-password=*) ARCHIVE=${1#*=}; shift ;;
+        -h|--help)          usage; exit 0 ;;
+        *)                  usage; exit 2 ;;
+    esac
+done
+
+[ "$(id -u)" -eq 0 ] || { echo "need root: sudo rustdesk-pin-id $*" >&2; exit 1; }
+[ -x "$RD" ] || { echo "missing $RD -- install rustdesk-unattended-wayland" >&2; exit 1; }
+id -u "$USER_NAME" >/dev/null 2>&1 || { echo "no such user: $USER_NAME" >&2; exit 1; }
+
+USER_HOME=$(getent passwd "$USER_NAME" | cut -d: -f6)
+USER_GROUP=$(id -gn "$USER_NAME")
+USER_DIR=$USER_HOME/.config/rustdesk
+GREETER_HOME=$(getent passwd "$GREETER_USER" 2>/dev/null | cut -d: -f6)
+GREETER_HOME=${GREETER_HOME:-/var/lib/$GREETER_USER}
+GREETER_DIR=$GREETER_HOME/.config/rustdesk
+ROOT_DIR=/root/.config/rustdesk
+
+[ -f "$USER_DIR/RustDesk.toml" ] || { echo "missing $USER_DIR/RustDesk.toml" >&2; exit 1; }
+
+field() { sed -nE "s/^$2 = '(.*)'\$/\1/p" "$1" | head -1; }
+
+ids_of() { # home dir -> ID string
+    if [ "$1" = "$GREETER_HOME" ]; then
+        runuser -u "$GREETER_USER" -- env HOME="$1" timeout 30 "$RD" --get-id 2>/dev/null | tail -1
+    else
+        timeout 30 env HOME="$1" "$RD" --get-id 2>/dev/null | tail -1
+    fi
+}
+
+# Load a candidate RustDesk.toml in a throwaway HOME and report whether this
+# RustDesk build accepts its permanent-password storage.
+pwloads() {
+    local t=$1 h
+    h=$(mktemp -d "$STAGE/load.XXXXXX")
+    install -d "$h/.config/rustdesk"
+    install -m 600 "$t" "$h/.config/rustdesk/RustDesk.toml"
+    if [ -f "$USER_DIR/RustDesk2.toml" ]; then
+        install -m 600 "$USER_DIR/RustDesk2.toml" "$h/.config/rustdesk/RustDesk2.toml"
+    fi
+    timeout 30 env HOME="$h" "$RD" --get-id >/dev/null 2>&1
+    if grep -rqhiE 'Failed to validate or decrypt permanent password|Clearing invalid permanent password' \
+        "$h/.local/share/logs/RustDesk/" 2>/dev/null; then
+        echo FAIL
+    else
+        echo OK
+    fi
+}
+
+# Copy the password and salt lines from one RustDesk.toml into another.
+splice_pw() {
+    RD_DST=$1 RD_SRC=$2 python3 - <<'PY'
+import os, re, sys
+dst, src = os.environ["RD_DST"], os.environ["RD_SRC"]
+def get(path, key):
+    m = re.search(r"^%s = '(.*)'$" % key, open(path).read(), re.M)
+    if not m:
+        sys.exit("no %s line in %s" % (key, path))
+    return m.group(1)
+text = open(dst).read()
+for key in ("password", "salt"):
+    val = get(src, key)
+    text, n = re.subn(r"^%s = '.*'$" % key, "%s = '%s'" % (key, val), text, count=1, flags=re.M)
+    if n != 1:
+        sys.exit("could not replace %s in %s" % (key, dst))
+open(dst, "w").write(text)
+PY
+}
+
+place() { # dir owner group
+    install -d -o "$2" -g "$3" -m 700 "$1"
+    install -o "$2" -g "$3" -m 600 "$CANON_DIR/RustDesk.toml" "$1/RustDesk.toml"
+    [ -f "$CANON_DIR/RustDesk2.toml" ] &&
+        install -o "$2" -g "$3" -m 600 "$CANON_DIR/RustDesk2.toml" "$1/RustDesk2.toml"
+}
+
+echo "== BEFORE =="
+printf 'user %s: %s\nroot: %s\ngreeter %s: %s\n' "$USER_NAME" "$(ids_of "$USER_HOME")" \
+    "$(ids_of /root)" "$GREETER_USER" "$(ids_of "$GREETER_HOME")"
+
+echo
+echo "== STAGE CANONICAL =="
+install -m 600 "$USER_DIR/RustDesk.toml" "$STAGE/canon.toml"
+if [ -f "$USER_DIR/RustDesk2.toml" ]; then
+    cp -a "$USER_DIR/RustDesk2.toml" "$STAGE/canon2.toml"
+else
+    : > "$STAGE/canon2.toml"
+fi
+printf 'staged from the %s file: password %s chars, salt %s chars, storage %s\n' \
+    "$USER_NAME" "$(field "$STAGE/canon.toml" password | wc -c)" \
+    "$(field "$STAGE/canon.toml" salt | wc -c)" "$(pwloads "$STAGE/canon.toml")"
+
+if [ -n "$ARCHIVE" ]; then
+    [ -f "$ARCHIVE" ] || { echo "missing backup $ARCHIVE" >&2; exit 1; }
+    mkdir -p "$STAGE/bak"
+    tar --zstd -xf "$ARCHIVE" -C "$STAGE/bak" --wildcards '*/.config/rustdesk/RustDesk.toml' || {
+        echo "could not extract RustDesk.toml from $ARCHIVE" >&2; exit 1; }
+    OLD=$(find "$STAGE/bak" -path '*/.config/rustdesk/RustDesk.toml' | head -1)
+    cp -a "$STAGE/canon.toml" "$STAGE/canon.before-pwrestore.toml"
+    splice_pw "$STAGE/canon.toml" "$OLD" || exit 1
+    state=$(pwloads "$STAGE/canon.toml")
+    printf '  password + salt restored from %s: storage %s\n' "$(basename "$ARCHIVE")" "$state"
+    if [ "$state" != OK ]; then
+        echo "restored password storage does not load cleanly -- keeping the previous file"
+        cp -a "$STAGE/canon.before-pwrestore.toml" "$STAGE/canon.toml"
+        exit 1
+    fi
+fi
+
+echo
+echo "== BACKUPS =="
+for f in "$ROOT_DIR/RustDesk.toml" "$ROOT_DIR/RustDesk2.toml"; do
+    [ -f "$f" ] && cp -a "$f" "/root/$(basename "$f").bak-$TS" && echo "saved /root/$(basename "$f").bak-$TS"
+done
+for f in "$GREETER_DIR/RustDesk.toml" "$GREETER_DIR/RustDesk2.toml"; do
+    [ -f "$f" ] && cp -a "$f" "$GREETER_HOME/$(basename "$f").bak-$TS" && echo "saved $GREETER_HOME/$(basename "$f").bak-$TS"
+done
+[ -f "$USER_DIR/RustDesk.toml" ] && cp -a "$USER_DIR/RustDesk.toml" "$USER_DIR/RustDesk.toml.bak-$TS" &&
+    echo "saved $USER_DIR/RustDesk.toml.bak-$TS"
+install -d -m 700 "$CANON_DIR"
+[ -f "$CANON_DIR/RustDesk.toml" ] && cp -a "$CANON_DIR/RustDesk.toml" "$CANON_DIR/RustDesk.toml.bak-$TS" &&
+    echo "saved $CANON_DIR/RustDesk.toml.bak-$TS"
+
+echo
+echo "== PIN =="
+install -o root -g root -m 600 "$STAGE/canon.toml" "$CANON_DIR/RustDesk.toml"
+install -o root -g root -m 600 "$STAGE/canon2.toml" "$CANON_DIR/RustDesk2.toml"
+place "$ROOT_DIR" root root
+place "$GREETER_DIR" "$GREETER_USER" "$GREETER_USER"
+place "$USER_DIR" "$USER_NAME" "$USER_GROUP"
+ls -l "$CANON_DIR" "$ROOT_DIR" "$GREETER_DIR" "$USER_DIR/RustDesk.toml"
+
+echo
+echo "== BOOT GUARD =="
+install -d -m 755 "$(dirname "$CONF")"
+printf '# Written by rustdesk-pin-id: desktop user the boot guard also pins.\nRD_USER=%s\n' "$USER_NAME" > "$CONF"
+chmod 644 "$CONF"
+if [ -x "$GUARD" ]; then
+    rc-update add "$(basename "$GUARD")" boot 2>&1 | tail -2
+    echo "guard: $GUARD (runlevel boot), pins RD_USER=$USER_NAME from $CONF"
+else
+    echo "warning: $GUARD is missing -- reinstall rustdesk-unattended-wayland" >&2
+fi
+
+echo
+echo "== RESTART SERVICE (so root re-reads the pinned file) =="
+rc-service rustdesk restart 2>&1 | tail -3
+sleep 8
+
+echo
+echo "== AFTER =="
+u=$(ids_of "$USER_HOME"); r=$(ids_of /root); g=$(ids_of "$GREETER_HOME")
+printf 'user %s: %s\nroot: %s\ngreeter %s: %s\n' "$USER_NAME" "$u" "$r" "$GREETER_USER" "$g"
+if [ -n "$u" ] && [ "$u" = "$r" ] && [ "$r" = "$g" ]; then
+    echo "==> all scopes agree: ID $u"
+else
+    echo "==> MISMATCH: fix before logging out" >&2
+fi
+printf 'canonical password storage: %s\n' "$(pwloads "$CANON_DIR/RustDesk.toml")"
+sha256sum "$CANON_DIR/RustDesk.toml" "$ROOT_DIR/RustDesk.toml" "$GREETER_DIR/RustDesk.toml" "$USER_DIR/RustDesk.toml"
+echo "   (root/greeter/user files reflect what RustDesk rewrote on load, so"
+echo "    hashes may differ while the ID and password stay the same)"
+
+echo
+echo "== log: id/password events since restart =="
+grep -hE 'Generated id|ID is invalid|Failed to validate or decrypt permanent password|Clearing invalid permanent password|start --server|sync config' \
+    /root/.local/share/logs/RustDesk/service/*.log \
+    /root/.local/share/logs/RustDesk/server/*.log 2>/dev/null | tail -20
+
+echo
+echo "Next: connect from a client with ID $u and the current password."
+echo "      Then reboot to confirm the greeter scope too."
+echo "done."
