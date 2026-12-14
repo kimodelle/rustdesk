@@ -11,6 +11,9 @@
 # must not undo them.
 description="Pin the RustDesk identity (ID and password) before the display manager starts"
 
+pw_of() { sed -nE "s/^password = '(.*)'$/\1/p" "$1" 2>/dev/null | head -1; }
+id_of() { sed -nE "s/^enc_id = '(.*)'$/\1/p" "$1" 2>/dev/null | head -1; }
+
 depend() {
 	before display-manager
 	need localmount
@@ -19,15 +22,31 @@ depend() {
 start() {
 	local canon=/etc/rustdesk/identity/RustDesk.toml
 	local greet_home=/var/lib/sddm
-	local home user group pw
+	local home user group pw cand
 
 	[ -f "$canon" ] || return 0
 
-	pw=$(sed -nE "s/^password = '(.*)'$/\1/p" "$canon" | head -1)
+	pw=$(pw_of "$canon")
 	if [ -z "$pw" ]; then
-		ewarn "rustdesk-identity: no permanent password in $canon"
-		ewarn "rustdesk-identity: RustDesk makes a new one at each start. Set one"
-		ewarn "rustdesk-identity: in the GUI, then run: sudo rustdesk-pin-id"
+		# The pinned copy has no permanent password yet.  Take one from a
+		# scope that has it, so a password you set in the GUI survives the
+		# reboot instead of being replaced by the old empty file.
+		for cand in /root/.config/rustdesk/RustDesk.toml \
+			"$greet_home/.config/rustdesk/RustDesk.toml" \
+			/home/*/.config/rustdesk/RustDesk.toml; do
+			[ -f "$cand" ] || continue
+			[ -n "$(pw_of "$cand")" ] || continue
+			[ "$(id_of "$cand")" = "$(id_of "$canon")" ] || continue
+			install -o root -g root -m 600 "$cand" "$canon"
+			pw=$(pw_of "$canon")
+			ewarn "rustdesk-identity: took the permanent password from $cand"
+			break
+		done
+	fi
+	if [ -z "$pw" ]; then
+		ewarn "rustdesk-identity: no permanent password yet in $canon"
+		ewarn "rustdesk-identity: set one in the RustDesk GUI, then run:"
+		ewarn "rustdesk-identity: sudo rustdesk-pin-id"
 	fi
 
 	install -d -o root -g root -m 700 /root/.config/rustdesk

@@ -34,7 +34,7 @@ in this folder.
 ## Install
 
 ```sh
-sudo pacman -U rustdesk-unattended-wayland-1.5.3-5-x86_64.pkg.tar.zst
+sudo pacman -U rustdesk-unattended-wayland-1.5.3-6-x86_64.pkg.tar.zst
 sudo rustdesk-pin-id
 ```
 
@@ -48,9 +48,18 @@ Set the new password in the RustDesk GUI, then run `sudo rustdesk-pin-id`
 again. If you do not, the boot guard restores the old password at the next
 boot.
 
-`rustdesk-pin-id` stops when the source file has no permanent password. Without
-one, RustDesk makes a new temporary password at each start, and that password
-changes at every reboot. The boot guard also prints a warning at boot.
+`rustdesk-pin-id` stops when nothing has a permanent password. Without one,
+RustDesk makes a new temporary password at each start, and that password
+changes at every reboot.
+
+## The password you set in the GUI stays
+
+When the pinned file in `/etc/rustdesk/identity` has no permanent password but
+a scope does (root, the greeter or a desktop user), the boot guard takes that
+password into the pinned file, then copies it to every scope. A reboot no
+longer puts the old empty file back, and one password works everywhere.
+The guard only does this when the `enc_id` (the device ID) is the same, so it
+never mixes two identities.
 
 ## Restore an older password
 
@@ -66,7 +75,8 @@ This copies the password hash and salt from an old `RustDesk.toml` inside a
 - The package does not ship any secret. The identity files are created on the
   host by `rustdesk-pin-id`, mode 600, owner root.
 - The boot guard writes `RustDesk.toml` in each scope, and nothing else. It
-  never writes `RustDesk2.toml`, so the GUI settings stay as you set them.
+  never writes `RustDesk2.toml`, so the GUI settings stay as you set them. When
+  the pinned file has no password and a scope has one, it keeps that password.
 - Run `rustdesk-pin-id` again after you change the password in the GUI. It
   makes the new identity the canonical one.
 - `rustdesk-openrc` owns `/etc/init.d/rustdesk`. This package owns
