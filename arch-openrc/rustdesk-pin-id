@@ -39,6 +39,7 @@ GUARD=${GUARD:-/etc/init.d/rustdesk-identity}
 GREETER_USER=${GREETER_USER:-sddm}
 USER_NAME=${SUDO_USER:-$(id -un)}
 ARCHIVE=
+ALLOW_EMPTY=0
 
 TS=$(date +%Y%m%d-%H%M%S)
 STAGE=$(mktemp -d /tmp/rustdesk-pin.XXXXXX)
@@ -55,7 +56,13 @@ the greeter and the desktop user on this host.
                                             also restore the password hash and
                                             salt from an old RustDesk.toml in a
                                             .tar.zst backup
+  sudo rustdesk-pin-id --allow-empty-password
+                                            pin the ID only, even when the file
+                                            has no permanent password
   sudo rustdesk-pin-id --help
+
+It stops when the source file has no permanent password: RustDesk then makes a
+new temporary password at each start.
 
 Changing the password later: set it in the RustDesk GUI, then run
   sudo rustdesk-pin-id
@@ -72,6 +79,7 @@ while [ $# -gt 0 ]; do
         --greeter=*)        GREETER_USER=${1#*=}; shift ;;
         --restore-password) ARCHIVE=${2:?--restore-password needs an archive}; shift 2 ;;
         --restore-password=*) ARCHIVE=${1#*=}; shift ;;
+        --allow-empty-password) ALLOW_EMPTY=1; shift ;;
         -h|--help)          usage; exit 0 ;;
         *)                  usage; exit 2 ;;
     esac
@@ -166,9 +174,33 @@ if [ -f "$USER_DIR/RustDesk2.toml" ]; then
 else
     : > "$STAGE/canon2.toml"
 fi
+PWLEN=$(field "$STAGE/canon.toml" password | wc -c)
 printf 'staged from the %s file: password %s chars, salt %s chars, storage %s\n' \
-    "$USER_NAME" "$(field "$STAGE/canon.toml" password | wc -c)" \
+    "$USER_NAME" "$PWLEN" \
     "$(field "$STAGE/canon.toml" salt | wc -c)" "$(pwloads "$STAGE/canon.toml")"
+
+# An empty password is the usual reason for "the password changes after a
+# reboot": RustDesk then makes a new temporary password at each start.
+if [ "$PWLEN" -le 1 ]; then
+    if [ "$ALLOW_EMPTY" -eq 0 ]; then
+        cat >&2 <<EOF
+
+error: $USER_DIR/RustDesk.toml has no permanent password.
+RustDesk makes a new temporary password at each start, so the password will
+change after every reboot.
+
+Do this first:
+  1. Log in as $USER_NAME and open RustDesk.
+  2. Settings > Security: set a permanent password, then Apply.
+  3. Quit RustDesk completely (tray > Exit), so it writes the file.
+  4. Run: sudo rustdesk-pin-id
+
+Nothing was changed. Use --allow-empty-password to pin the ID only.
+EOF
+        exit 1
+    fi
+    echo "warning: pinning an empty password; RustDesk will make a new one at each start" >&2
+fi
 
 if [ -n "$ARCHIVE" ]; then
     [ -f "$ARCHIVE" ] || { echo "missing backup $ARCHIVE" >&2; exit 1; }
