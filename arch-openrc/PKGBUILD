@@ -1,0 +1,74 @@
+# Maintainer: local build (not an AUR package)
+# Repackages the official upstream Debian payload of RustDesk's DRM/KMS
+# unattended Wayland build for Arch/Artix + OpenRC, and adds the system changes
+# that keep one device ID and one permanent password across reboots:
+#   - /usr/bin/rustdesk-pin-id        pin one identity into every scope
+#   - /etc/init.d/rustdesk-identity   boot guard, before display-manager
+#   - post_install                    enables autostart (openrc default)
+
+pkgname=rustdesk-unattended-wayland
+pkgver=1.5.3
+pkgrel=2
+pkgdesc="RustDesk remote desktop: unattended Wayland (DRM/KMS, no consent prompt), autostart, pinned ID and password"
+arch=('x86_64')
+url="https://github.com/rustdesk/rustdesk"
+license=('AGPL-3.0-only')
+depends=(
+  'alsa-lib'
+  'curl'
+  'dbus'
+  'gst-plugin-pipewire'
+  'gst-plugins-base-libs'
+  'gstreamer'
+  'gtk3'
+  'libdrm'
+  'libglvnd'
+  'libpulse'
+  'libva'
+  'libx11'
+  'libxcb'
+  'libxfixes'
+  'libxkbcommon'
+  'libxtst'
+  'rustdesk-openrc'
+  'xdotool'
+  'zlib'
+)
+optdepends=('libayatana-appindicator: tray icon')
+provides=('rustdesk')
+conflicts=('rustdesk')
+replaces=('rustdesk')
+install=rustdesk-unattended-wayland.install
+options=('!strip' '!debug')
+source=(
+  "rustdesk-unattended-wayland-${pkgver}-x86_64.deb"
+  'rustdesk-pin-id'
+  'rustdesk-identity.initd'
+)
+sha256sums=(
+  '708f390c46c357b72255ed6a1560da644c8381c51dd9b108cbf2a3ceca733e0d'
+  '9a9f91041d44d64c885c69f02eb95f9d78fc6cba5e5ba60796486e2aa415b5fa'
+  '449fa58232b865a66b3f0613c74f7d930388abe078a01b30100ebf552001f66a'
+)
+
+package() {
+  local debdir="$srcdir/deb"
+  mkdir -p "$debdir"
+  bsdtar -xf "$srcdir/rustdesk-unattended-wayland-${pkgver}-x86_64.deb" -C "$debdir"
+  bsdtar -xf "$debdir/data.tar.xz" -C "$pkgdir"
+
+  # The Debian payload has no /usr/bin entry, but its desktop files and the
+  # Artix rustdesk-openrc init script both invoke `rustdesk`.
+  install -dm755 "$pkgdir/usr/bin"
+  ln -s /usr/share/rustdesk/rustdesk "$pkgdir/usr/bin/rustdesk"
+
+  # rustdesk-openrc owns /etc/init.d/rustdesk; never ship one here.
+  rm -rf "$pkgdir/etc"
+
+  # System changes on top of the upstream payload.
+  # Canonical identity lives here; rustdesk-pin-id fills it, so the package
+  # itself ships no key pair and no password hash.
+  install -dm700 "$pkgdir/etc/rustdesk/identity"
+  install -Dm755 "$srcdir/rustdesk-pin-id" "$pkgdir/usr/bin/rustdesk-pin-id"
+  install -Dm755 "$srcdir/rustdesk-identity.initd" "$pkgdir/etc/init.d/rustdesk-identity"
+}
