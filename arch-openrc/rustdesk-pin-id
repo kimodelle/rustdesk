@@ -10,8 +10,12 @@
 # spreads to the other scopes.
 #
 # Fix: keep exactly one authoritative file in /etc/rustdesk/identity, copy it
-# into every scope, and re-apply it at boot (rustdesk-identity) before the
-# display manager starts.
+# into every scope when you run this script, and re-apply it at boot
+# (rustdesk-identity) before the display manager starts.
+#
+# The boot guard pins only root and the greeter.  It never writes the desktop
+# user's config, because that file holds the settings you change in the GUI
+# (trusted devices, approval mode).
 #
 # Usage:
 #   sudo rustdesk-pin-id                      pin the identity from the user file
@@ -31,7 +35,6 @@ set -u
 RD=${RD:-/usr/share/rustdesk/rustdesk}
 CANON_DIR=${CANON_DIR:-/etc/rustdesk/identity}
 GUARD=${GUARD:-/etc/init.d/rustdesk-identity}
-CONF=${CONF:-/etc/conf.d/rustdesk-identity}
 GREETER_USER=${GREETER_USER:-sddm}
 USER_NAME=${SUDO_USER:-$(id -un)}
 ARCHIVE=
@@ -201,12 +204,10 @@ ls -l "$CANON_DIR" "$ROOT_DIR" "$GREETER_DIR" "$USER_DIR/RustDesk.toml"
 
 echo
 echo "== BOOT GUARD =="
-install -d -m 755 "$(dirname "$CONF")"
-printf '# Written by rustdesk-pin-id: desktop user the boot guard also pins.\nRD_USER=%s\n' "$USER_NAME" > "$CONF"
-chmod 644 "$CONF"
 if [ -x "$GUARD" ]; then
     rc-update add "$(basename "$GUARD")" boot 2>&1 | tail -2
-    echo "guard: $GUARD (runlevel boot), pins RD_USER=$USER_NAME from $CONF"
+    echo "guard: $GUARD (runlevel boot), pins root and $GREETER_USER only"
+    echo "       your own $USER_DIR is left alone at boot"
 else
     echo "warning: $GUARD is missing -- reinstall rustdesk-unattended-wayland" >&2
 fi

@@ -8,7 +8,7 @@
 
 pkgname=rustdesk-unattended-wayland
 pkgver=1.5.3
-pkgrel=2
+pkgrel=3
 pkgdesc="RustDesk remote desktop: unattended Wayland (DRM/KMS, no consent prompt), autostart, pinned ID and password"
 arch=('x86_64')
 url="https://github.com/rustdesk/rustdesk"
@@ -47,8 +47,8 @@ source=(
 )
 sha256sums=(
   '708f390c46c357b72255ed6a1560da644c8381c51dd9b108cbf2a3ceca733e0d'
-  '9a9f91041d44d64c885c69f02eb95f9d78fc6cba5e5ba60796486e2aa415b5fa'
-  '449fa58232b865a66b3f0613c74f7d930388abe078a01b30100ebf552001f66a'
+  'feaedaf916e87528a211477d02027a9e3a4a79dffc74e52ad2203d74bc854d81'
+  'b7900b0254d2ec176da92a9b3638022c5317757e22c2dce7da472c26f056f058'
 )
 
 package() {

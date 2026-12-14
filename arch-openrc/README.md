@@ -12,8 +12,11 @@ and one permanent password across reboots.
   `default` runlevel. No login is needed.
 - **Same ID and password after every reboot.** One canonical config set lives
   in `/etc/rustdesk/identity`. `rustdesk-pin-id` copies it to root, the greeter
-  and the desktop user. The `rustdesk-identity` boot guard re-applies it before
-  the display manager starts.
+  and the desktop user. The `rustdesk-identity` boot guard re-applies it to root
+  and the greeter before the display manager starts.
+- **Your own settings stay.** The boot guard never writes the desktop user
+  config, so the settings you change in the GUI (trusted devices, approval
+  mode) survive a reboot.
 
 ## Build
 
@@ -29,7 +32,7 @@ in this folder.
 ## Install
 
 ```sh
-sudo pacman -U rustdesk-unattended-wayland-1.5.3-2-x86_64.pkg.tar.zst
+sudo pacman -U rustdesk-unattended-wayland-1.5.3-3-x86_64.pkg.tar.zst
 sudo rustdesk-pin-id
 ```
 
@@ -56,6 +59,8 @@ This copies the password hash and salt from an old `RustDesk.toml` inside a
 
 - The package does not ship any secret. The identity files are created on the
   host by `rustdesk-pin-id`, mode 600, owner root.
+- The boot guard reaches the desktop user only when you run
+  `rustdesk-pin-id` yourself. It does not write `~/.config/rustdesk` at boot.
 - `rustdesk-openrc` owns `/etc/init.d/rustdesk`. This package owns
   `/etc/init.d/rustdesk-identity` and `/usr/bin/rustdesk-pin-id`.
 - The upstream binary is AGPL-3.0-only. This folder holds packaging only.
