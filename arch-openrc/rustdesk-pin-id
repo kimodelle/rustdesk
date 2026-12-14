@@ -61,8 +61,9 @@ the greeter and the desktop user on this host.
                                             has no permanent password
   sudo rustdesk-pin-id --help
 
-It stops when the source file has no permanent password: RustDesk then makes a
-new temporary password at each start.
+It stops when nothing has a permanent password: RustDesk then makes a new
+temporary password at each start. The boot guard keeps the password you set in
+the GUI, so a reboot no longer puts the old empty file back.
 
 Changing the password later: set it in the RustDesk GUI, then run
   sudo rustdesk-pin-id
@@ -181,13 +182,22 @@ printf 'staged from the %s file: password %s chars, salt %s chars, storage %s\n'
 
 # An empty password is the usual reason for "the password changes after a
 # reboot": RustDesk then makes a new temporary password at each start.
+# If the user has no password but the pinned file has one, keep the pinned one.
+if [ "$PWLEN" -le 1 ] && [ "$ALLOW_EMPTY" -eq 0 ] && [ -f "$CANON_DIR/RustDesk.toml" ] &&
+    command -v python3 >/dev/null 2>&1 && [ -n "$(field "$CANON_DIR/RustDesk.toml" password)" ]; then
+    if splice_pw "$STAGE/canon.toml" "$CANON_DIR/RustDesk.toml" 2>/dev/null; then
+        PWLEN=$(field "$STAGE/canon.toml" password | wc -c)
+        echo "note: $USER_NAME has no permanent password; kept the pinned one"
+    fi
+fi
+
 if [ "$PWLEN" -le 1 ]; then
     if [ "$ALLOW_EMPTY" -eq 0 ]; then
         cat >&2 <<EOF
 
-error: $USER_DIR/RustDesk.toml has no permanent password.
-RustDesk makes a new temporary password at each start, so the password will
-change after every reboot.
+error: $USER_DIR/RustDesk.toml has no permanent password, and the pinned file
+has none either. RustDesk makes a new temporary password at each start, so the
+password will change after every reboot.
 
 Do this first:
   1. Log in as $USER_NAME and open RustDesk.
